@@ -648,6 +648,23 @@ function dedupeCombos(combos: Combo[]) {
   });
 }
 
+function removeSubChains(combos: Combo[]): Combo[] {
+  const chainCombos = combos.filter((c) => c.kind === "chain" || c.kind === "full-cycle");
+  const otherCombos = combos.filter((c) => c.kind !== "chain" && c.kind !== "full-cycle");
+
+  const filteredChains = chainCombos.filter((c1) => {
+    const s1 = new Set(c1.cells);
+    const isSubsetOfLonger = chainCombos.some((c2) => {
+      if (c2.cells.length <= c1.cells.length) return false;
+      const s2 = new Set(c2.cells);
+      return [...s1].every((cell) => s2.has(cell));
+    });
+    return !isSubsetOfLonger;
+  });
+
+  return [...otherCombos, ...filteredChains];
+}
+
 function findCombos(board: Cell[], placedIndex: number, size: number): Combo[] {
   const placed = board[placedIndex];
   if (placed.phase === null) return [];
@@ -673,7 +690,11 @@ function findCombos(board: Cell[], placedIndex: number, size: number): Combo[] {
     return b.cells.length - a.cells.length || b.points - a.points;
   });
 
-  return dedupeCombos([...pairCombos, ...cycles]).slice(0, 4);
+  const allCombos = [...pairCombos, ...cycles];
+  const deduped = dedupeCombos(allCombos);
+  const filtered = removeSubChains(deduped);
+
+  return filtered.slice(0, 4);
 }
 
 function summarizeCombos(combos: Combo[]) {
@@ -817,8 +838,14 @@ function applyMove(state: GameState, player: Player, card: Card, index: number):
 
 function evaluateMove(state: GameState, card: Card, index: number, player: Player) {
   const size = state.boardSize;
-  const board = state.board.map((cell) => ({ ...cell, lastCombo: false, lastPlaced: false }));
-  board[index] = { ...board[index], phase: card.phase, owner: player };
+  const board = [...state.board]; // High performance shallow array copy instead of deep copying cell objects
+  board[index] = { 
+    index, 
+    phase: card.phase, 
+    owner: player, 
+    lastCombo: false, 
+    lastPlaced: false 
+  };
   const combos = findCombos(board, index, size);
   const claimed = unique(combos.flatMap((combo) => combo.cells));
   const edges = unique(combos.flatMap((combo) => comboEdges(combo.cells)));
@@ -888,11 +915,60 @@ function Starfield() {
     let width = (canvas.width = window.innerWidth);
     let height = (canvas.height = window.innerHeight);
 
+    let bgGrad: CanvasGradient | null = null;
+    let nebGold: CanvasGradient | null = null;
+    let nebCyan: CanvasGradient | null = null;
+
+    // Cache gradients and update only on resize to prevent heavy garbage collection (GC) thrashing
+    const updateGradients = () => {
+      // Deep celestial radial background
+      bgGrad = ctx.createRadialGradient(
+        width / 2,
+        height / 2,
+        0,
+        width / 2,
+        height / 2,
+        Math.max(width, height) * 0.8
+      );
+      bgGrad.addColorStop(0, "#0e111a");
+      bgGrad.addColorStop(0.5, "#08090e");
+      bgGrad.addColorStop(1, "#030406");
+
+      // Gold Nebula
+      nebGold = ctx.createRadialGradient(
+        width * 0.15,
+        height * 0.25,
+        0,
+        width * 0.15,
+        height * 0.25,
+        Math.min(width, height) * 0.4
+      );
+      nebGold.addColorStop(0, "rgba(242, 199, 102, 0.05)");
+      nebGold.addColorStop(0.6, "rgba(201, 167, 255, 0.02)");
+      nebGold.addColorStop(1, "rgba(0,0,0,0)");
+
+      // Bot Cyan Nebula
+      nebCyan = ctx.createRadialGradient(
+        width * 0.85,
+        height * 0.7,
+        0,
+        width * 0.85,
+        height * 0.7,
+        Math.min(width, height) * 0.45
+      );
+      nebCyan.addColorStop(0, "rgba(117, 208, 223, 0.05)");
+      nebCyan.addColorStop(1, "rgba(0,0,0,0)");
+    };
+
     const handleResize = () => {
       width = canvas.width = window.innerWidth;
       height = canvas.height = window.innerHeight;
+      updateGradients();
     };
     window.addEventListener("resize", handleResize);
+
+    // Initial gradients calculation
+    updateGradients();
 
     const stars: { x: number; y: number; size: number; speed: number; phase: number }[] = [];
     const starCount = Math.floor((width * height) / 10000);
@@ -966,56 +1042,30 @@ function Starfield() {
       ctx.clearRect(0, 0, width, height);
 
       // Deep celestial radial background
-      const bgGrad = ctx.createRadialGradient(
-        width / 2,
-        height / 2,
-        0,
-        width / 2,
-        height / 2,
-        Math.max(width, height) * 0.8
-      );
-      bgGrad.addColorStop(0, "#0e111a");
-      bgGrad.addColorStop(0.5, "#08090e");
-      bgGrad.addColorStop(1, "#030406");
-      ctx.fillStyle = bgGrad;
-      ctx.fillRect(0, 0, width, height);
+      if (bgGrad) {
+        ctx.fillStyle = bgGrad;
+        ctx.fillRect(0, 0, width, height);
+      }
 
       // Draw soft celestial nebula glows
       ctx.save();
       ctx.globalCompositeOperation = "screen";
 
       // Gold Nebula
-      const nebGold = ctx.createRadialGradient(
-        width * 0.15,
-        height * 0.25,
-        0,
-        width * 0.15,
-        height * 0.25,
-        Math.min(width, height) * 0.4
-      );
-      nebGold.addColorStop(0, "rgba(242, 199, 102, 0.05)");
-      nebGold.addColorStop(0.6, "rgba(201, 167, 255, 0.02)");
-      nebGold.addColorStop(1, "rgba(0,0,0,0)");
-      ctx.fillStyle = nebGold;
-      ctx.beginPath();
-      ctx.arc(width * 0.15, height * 0.25, Math.min(width, height) * 0.4, 0, Math.PI * 2);
-      ctx.fill();
+      if (nebGold) {
+        ctx.fillStyle = nebGold;
+        ctx.beginPath();
+        ctx.arc(width * 0.15, height * 0.25, Math.min(width, height) * 0.4, 0, Math.PI * 2);
+        ctx.fill();
+      }
 
       // Bot Cyan Nebula
-      const nebCyan = ctx.createRadialGradient(
-        width * 0.85,
-        height * 0.7,
-        0,
-        width * 0.85,
-        height * 0.7,
-        Math.min(width, height) * 0.45
-      );
-      nebCyan.addColorStop(0, "rgba(117, 208, 223, 0.05)");
-      nebCyan.addColorStop(1, "rgba(0,0,0,0)");
-      ctx.fillStyle = nebCyan;
-      ctx.beginPath();
-      ctx.arc(width * 0.85, height * 0.7, Math.min(width, height) * 0.45, 0, Math.PI * 2);
-      ctx.fill();
+      if (nebCyan) {
+        ctx.fillStyle = nebCyan;
+        ctx.beginPath();
+        ctx.arc(width * 0.85, height * 0.7, Math.min(width, height) * 0.45, 0, Math.PI * 2);
+        ctx.fill();
+      }
 
       ctx.restore();
 
@@ -1043,18 +1093,20 @@ function Starfield() {
           continue;
         }
 
-        ctx.save();
-        ctx.globalAlpha = p.alpha;
+        // Draw outer glow (double circle glow, much faster than CPU-heavy ctx.shadowBlur)
+        ctx.globalAlpha = p.alpha * 0.25;
         ctx.fillStyle = p.color;
-        
-        ctx.shadowBlur = 6;
-        ctx.shadowColor = p.color;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, p.size * 2.2, 0, Math.PI * 2);
+        ctx.fill();
 
+        // Draw inner core
+        ctx.globalAlpha = p.alpha;
         ctx.beginPath();
         ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2);
         ctx.fill();
-        ctx.restore();
       }
+      ctx.globalAlpha = 1.0;
 
       // Shooting star logic
       if (shootingStar) {
