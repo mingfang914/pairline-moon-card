@@ -2,6 +2,419 @@ import React, { useEffect, useMemo, useState } from "react";
 import { createRoot } from "react-dom/client";
 import "./styles.css";
 
+class SoundManager {
+  private ctx: AudioContext | null = null;
+  private muted: boolean = false;
+  private bgmOscs: OscillatorNode[] = [];
+  private bgmGain: GainNode | null = null;
+  private bgmInterval: number | null = null;
+
+  init() {
+    if (this.ctx) return;
+    const AudioContextClass = (window as any).AudioContext || (window as any).webkitAudioContext;
+    if (AudioContextClass) {
+      this.ctx = new AudioContextClass();
+    }
+  }
+
+  setMuted(m: boolean) {
+    this.muted = m;
+    if (m) {
+      this.stopBGM();
+    } else {
+      this.playBGM();
+    }
+  }
+
+  isMuted() {
+    return this.muted;
+  }
+
+  private playTone(freq: number, type: OscillatorType, duration: number, gainEnvelope: { time: number; val: number }[]) {
+    if (this.muted) return;
+    this.init();
+    if (!this.ctx) return;
+    if (this.ctx.state === "suspended") {
+      this.ctx.resume();
+    }
+    try {
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc.type = type;
+      osc.frequency.setValueAtTime(freq, this.ctx.currentTime);
+
+      gain.gain.setValueAtTime(0, this.ctx.currentTime);
+      const currTime = this.ctx.currentTime;
+      gainEnvelope.forEach((point) => {
+        gain.gain.linearRampToValueAtTime(point.val, currTime + point.time);
+      });
+
+      osc.connect(gain);
+      gain.connect(this.ctx.destination);
+      osc.start();
+      osc.stop(this.ctx.currentTime + duration);
+    } catch (e) {
+      console.warn("Audio play failed:", e);
+    }
+  }
+
+  playTwinkle() {
+    // Randomly select chimes from a high celestial pentatonic scale to sound dynamic and musical
+    const scale = [1046.50, 1174.66, 1318.51, 1567.98, 1760.00, 2093.00, 2349.32];
+    const randomIndex = Math.floor(Math.random() * scale.length);
+    const baseFreq = scale[randomIndex];
+    
+    this.playTone(baseFreq, "sine", 0.15, [
+      { time: 0.01, val: 0.05 },
+      { time: 0.15, val: 0 }
+    ]);
+    
+    // Play second twinkle note (perfect fifth above) for a satisfying ring
+    const secondFreq = baseFreq * 1.5;
+    setTimeout(() => {
+      this.playTone(secondFreq, "sine", 0.18, [
+        { time: 0.01, val: 0.035 },
+        { time: 0.18, val: 0 }
+      ]);
+    }, 50);
+  }
+
+  playPop() {
+    this.init();
+    if (!this.ctx || this.muted) return;
+    if (this.ctx.state === "suspended") this.ctx.resume();
+    
+    try {
+      const now = this.ctx.currentTime;
+      
+      // Randomize the pitch of the pop slightly so each placement feels organic
+      const pitchFactor = 0.92 + Math.random() * 0.16;
+      const startFreq = 160 * pitchFactor;
+      const endFreq = 620 * pitchFactor;
+      
+      // Main bubble pop sweep (sine)
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc.type = "sine";
+      osc.frequency.setValueAtTime(startFreq, now);
+      osc.frequency.exponentialRampToValueAtTime(endFreq, now + 0.12);
+      
+      gain.gain.setValueAtTime(0, now);
+      gain.gain.linearRampToValueAtTime(0.15, now + 0.015);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.14);
+      
+      osc.connect(gain);
+      gain.connect(this.ctx.destination);
+      osc.start(now);
+      osc.stop(now + 0.16);
+      
+      // Secondary woodblock-like click (triangle wave, fast decay)
+      const oscClick = this.ctx.createOscillator();
+      const gainClick = this.ctx.createGain();
+      oscClick.type = "triangle";
+      oscClick.frequency.setValueAtTime(startFreq * 2.5, now);
+      oscClick.frequency.exponentialRampToValueAtTime(startFreq * 3.5, now + 0.03);
+      
+      gainClick.gain.setValueAtTime(0, now);
+      gainClick.gain.linearRampToValueAtTime(0.08, now + 0.005);
+      gainClick.gain.exponentialRampToValueAtTime(0.001, now + 0.035);
+      
+      oscClick.connect(gainClick);
+      gainClick.connect(this.ctx.destination);
+      oscClick.start(now);
+      oscClick.stop(now + 0.04);
+    } catch (e) {}
+  }
+
+  playTick() {
+    this.init();
+    if (!this.ctx || this.muted) return;
+    if (this.ctx.state === "suspended") this.ctx.resume();
+    
+    try {
+      const now = this.ctx.currentTime;
+      
+      // Sine wave transient click (high pitch to low pitch sweep)
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc.type = "sine";
+      osc.frequency.setValueAtTime(1600, now);
+      osc.frequency.exponentialRampToValueAtTime(400, now + 0.02);
+      
+      gain.gain.setValueAtTime(0, now);
+      gain.gain.linearRampToValueAtTime(0.04, now + 0.002);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.025);
+      
+      osc.connect(gain);
+      gain.connect(this.ctx.destination);
+      osc.start(now);
+      osc.stop(now + 0.03);
+      
+      // Tiny mechanical noise burst for the "tock" friction
+      const sampleCount = Math.floor(this.ctx.sampleRate * 0.015);
+      const buffer = this.ctx.createBuffer(1, sampleCount, this.ctx.sampleRate);
+      const data = buffer.getChannelData(0);
+      for (let i = 0; i < sampleCount; i++) {
+        data[i] = (Math.random() * 2 - 1) * (1 - i / sampleCount);
+      }
+      
+      const source = this.ctx.createBufferSource();
+      const filter = this.ctx.createBiquadFilter();
+      const gainNoise = this.ctx.createGain();
+      
+      filter.type = "bandpass";
+      filter.frequency.value = 2200;
+      filter.Q.value = 3.0;
+      
+      gainNoise.gain.setValueAtTime(0.02, now);
+      gainNoise.gain.exponentialRampToValueAtTime(0.0001, now + 0.015);
+      
+      source.buffer = buffer;
+      source.connect(filter);
+      filter.connect(gainNoise);
+      gainNoise.connect(this.ctx.destination);
+      
+      source.start(now);
+      source.stop(now + 0.02);
+    } catch (e) {}
+  }
+
+  playCombo(kind: ComboKind, points: number) {
+    this.init();
+    if (!this.ctx || this.muted) return;
+    if (this.ctx.state === "suspended") this.ctx.resume();
+    
+    let notes: number[] = [];
+    let delayStep = 100;
+    let waveType: OscillatorType = "sine";
+
+    if (kind === "pair") {
+      notes = [659.25, 987.77]; // E5, B5 (Perfect 5th chimes)
+      delayStep = 100;
+      waveType = "sine";
+    } else if (kind === "balance") {
+      notes = [783.99, 1046.50, 1318.51]; // G5, C6, E6 (Ascending major arpeggio)
+      delayStep = 80;
+      waveType = "sine";
+    } else if (kind === "chain") {
+      const baseNotes = [659.25, 783.99, 987.77, 1174.66, 1567.98, 1975.53]; 
+      const count = Math.min(baseNotes.length, 3 + Math.floor(points / 2));
+      notes = baseNotes.slice(0, count);
+      delayStep = 80;
+      waveType = "triangle";
+    } else if (kind === "full-cycle") {
+      notes = [523.25, 659.25, 783.99, 1046.50, 1318.51, 1567.98, 2093.00]; // Triumphant arpeggio
+      delayStep = 70;
+      waveType = "triangle";
+    } else {
+      notes = [523.25, 587.33, 659.25, 783.99];
+      delayStep = 100;
+    }
+
+    notes.forEach((note, idx) => {
+      setTimeout(() => {
+        this.playTone(note, waveType, 0.45, [
+          { time: 0.04, val: 0.1 },
+          { time: 0.45, val: 0 }
+        ]);
+      }, idx * delayStep);
+    });
+
+    // Play a final rich chord pad for the Lunar Cycle
+    if (kind === "full-cycle") {
+      const chordDelay = notes.length * delayStep + 50;
+      const chord = [261.63, 329.63, 392.00, 523.25]; // C4, E4, G4, C5 (warm major pad)
+      setTimeout(() => {
+        chord.forEach((note) => {
+          this.playTone(note, "sine", 1.2, [
+            { time: 0.1, val: 0.08 },
+            { time: 1.2, val: 0 }
+          ]);
+        });
+      }, chordDelay);
+    }
+  }
+
+  playVictory() {
+    this.init();
+    if (!this.ctx || this.muted) return;
+    if (this.ctx.state === "suspended") this.ctx.resume();
+    
+    // Glorious dual-voice major arpeggio
+    const melody = [523.25, 659.25, 783.99, 1046.50, 1318.51, 1567.98, 2093.00]; 
+    melody.forEach((note, idx) => {
+      const delay = idx * 90;
+      setTimeout(() => {
+        this.playTone(note, "sine", 0.6, [
+          { time: 0.02, val: 0.08 },
+          { time: 0.6, val: 0 }
+        ]);
+        this.playTone(note * 0.5, "triangle", 0.8, [
+          { time: 0.05, val: 0.05 },
+          { time: 0.8, val: 0 }
+        ]);
+      }, delay);
+    });
+    
+    // Final triumphant major chord
+    const finalChordDelay = melody.length * 90 + 50;
+    const finalChord = [523.25, 659.25, 783.99, 1046.50, 1318.51, 2093.00];
+    setTimeout(() => {
+      finalChord.forEach((note) => {
+        this.playTone(note, "triangle", 1.5, [
+          { time: 0.1, val: 0.06 },
+          { time: 1.5, val: 0 }
+        ]);
+      });
+    }, finalChordDelay);
+  }
+
+  playStart() {
+    this.init();
+    if (!this.ctx || this.muted) return;
+    if (this.ctx.state === "suspended") this.ctx.resume();
+    const notes = [392, 523.25, 659.25, 783.99];
+    notes.forEach((note, index) => {
+      setTimeout(() => {
+        this.playTone(note, "triangle", 0.3, [
+          { time: 0.05, val: 0.08 },
+          { time: 0.3, val: 0 }
+        ]);
+      }, index * 60);
+    });
+  }
+
+  playDefeat() {
+    this.init();
+    if (!this.ctx || this.muted) return;
+    if (this.ctx.state === "suspended") this.ctx.resume();
+    const notes = [392, 329.63, 261.63, 196];
+    notes.forEach((note, idx) => {
+      const delay = idx * 150;
+      setTimeout(() => {
+        this.playTone(note, "triangle", 0.5, [
+          { time: 0.05, val: 0.1 },
+          { time: 0.5, val: 0 }
+        ]);
+      }, delay);
+    });
+  }
+
+  playDraw() {
+    this.init();
+    if (!this.ctx || this.muted) return;
+    if (this.ctx.state === "suspended") this.ctx.resume();
+    const notes = [392, 392, 392];
+    notes.forEach((note, idx) => {
+      const delay = idx * 200;
+      setTimeout(() => {
+        this.playTone(note, "triangle", 0.4, [
+          { time: 0.05, val: 0.08 },
+          { time: 0.4, val: 0 }
+        ]);
+      }, delay);
+    });
+  }
+
+  playUI() {
+    this.playTone(740, "sine", 0.07, [
+      { time: 0.02, val: 0.05 },
+      { time: 0.07, val: 0 }
+    ]);
+  }
+
+  playBGM() {
+    this.init();
+    if (!this.ctx || this.muted) return;
+    if (this.ctx.state === "suspended") this.ctx.resume();
+    this.stopBGM();
+    
+    try {
+      const now = this.ctx.currentTime;
+      this.bgmGain = this.ctx.createGain();
+      this.bgmGain.gain.setValueAtTime(0, now);
+      this.bgmGain.gain.linearRampToValueAtTime(0.03, now + 3); 
+
+      const osc1 = this.ctx.createOscillator();
+      osc1.type = "triangle";
+      osc1.frequency.value = 110; 
+      
+      const osc2 = this.ctx.createOscillator();
+      osc2.type = "sine";
+      osc2.frequency.value = 165; 
+      
+      osc1.connect(this.bgmGain);
+      osc2.connect(this.bgmGain);
+      this.bgmGain.connect(this.ctx.destination);
+      
+      osc1.start();
+      osc2.start();
+      
+      this.bgmOscs = [osc1, osc2];
+      
+      // Start star twinkling interval in the BGM background
+      this.startBgmStars();
+    } catch (e) {}
+  }
+
+  private startBgmStars() {
+    this.stopBgmStars();
+    
+    const playRandomStar = () => {
+      if (this.muted || !this.ctx || this.ctx.state === "suspended") return;
+      
+      const starNotes = [1567.98, 1760.00, 2093.00, 2349.32, 2637.02, 3135.96];
+      const note = starNotes[Math.floor(Math.random() * starNotes.length)];
+      
+      const now = this.ctx.currentTime;
+      try {
+        const osc = this.ctx.createOscillator();
+        const gain = this.ctx.createGain();
+        osc.type = "sine";
+        osc.frequency.setValueAtTime(note, now);
+        
+        gain.gain.setValueAtTime(0, now);
+        gain.gain.linearRampToValueAtTime(0.006, now + 0.5); // Very soft starry glimmer
+        gain.gain.exponentialRampToValueAtTime(0.0001, now + 2.5);
+        
+        osc.connect(gain);
+        gain.connect(this.ctx.destination);
+        osc.start(now);
+        osc.stop(now + 2.6);
+      } catch (e) {}
+      
+      // Schedule next star twinkle note dynamically between 4s and 9s
+      const nextDelay = 4000 + Math.random() * 5000;
+      this.bgmInterval = window.setTimeout(playRandomStar, nextDelay);
+    };
+    
+    this.bgmInterval = window.setTimeout(playRandomStar, 3000);
+  }
+
+  private stopBgmStars() {
+    if (this.bgmInterval) {
+      window.clearTimeout(this.bgmInterval);
+      this.bgmInterval = null;
+    }
+  }
+
+  stopBGM() {
+    this.stopBgmStars();
+    if (this.bgmOscs.length > 0) {
+      this.bgmOscs.forEach(o => {
+        try { o.stop(); } catch(e) {}
+      });
+      this.bgmOscs = [];
+    }
+    if (this.bgmGain) {
+      try { this.bgmGain.disconnect(); } catch(e) {}
+      this.bgmGain = null;
+    }
+  }
+}
+
+const sounds = new SoundManager();
+
 type Player = "human" | "bot";
 type Owner = Player | null;
 
@@ -76,6 +489,8 @@ const PHASE_LABELS = ["NM", "WC", "FQ", "WG", "FM", "NG", "LQ", "NC"];
 const SCORE_TARGET = 120;
 
 const phaseName = (phase: number) => PHASES[phase];
+
+// createSoundEngine was removed in favor of the global SoundManager (sounds)
 
 const makeCard = (phase: number): Card => ({
   id: crypto.randomUUID(),
@@ -721,6 +1136,74 @@ function FloatingClouds() {
   );
 }
 
+function GameLogoMark({ compact = false }: { compact?: boolean }) {
+  return (
+    <svg
+      className={`game-logo-mark ${compact ? "compact" : ""}`}
+      viewBox="0 0 160 160"
+      aria-hidden="true"
+    >
+      <defs>
+        <radialGradient id="logo-moon-glow" cx="42%" cy="35%" r="65%">
+          <stop offset="0%" stopColor="#fff7db" />
+          <stop offset="55%" stopColor="#f5c75a" />
+          <stop offset="100%" stopColor="#8b641d" />
+        </radialGradient>
+        <linearGradient id="logo-stand" x1="20%" y1="0%" x2="80%" y2="100%">
+          <stop offset="0%" stopColor="#a9f2ff" />
+          <stop offset="48%" stopColor="#5fa896" />
+          <stop offset="100%" stopColor="#1e4b55" />
+        </linearGradient>
+      </defs>
+      <circle cx="80" cy="80" r="70" fill="rgba(9, 11, 16, 0.72)" stroke="rgba(252, 229, 159, 0.28)" strokeWidth="2" />
+      <circle cx="80" cy="58" r="34" fill="url(#logo-moon-glow)" />
+      <path d="M91 25a34 34 0 0 0 0 66a43 43 0 1 1 0-66Z" fill="rgba(13, 15, 26, 0.7)" />
+      <path d="M38 122h84M56 122l24-52 24 52M67 101h26" stroke="url(#logo-stand)" strokeWidth="7" strokeLinecap="round" strokeLinejoin="round" fill="none" />
+      <path d="M33 44l5 10 10 5-10 5-5 10-5-10-10-5 10-5 5-10ZM125 35l4 8 8 4-8 4-4 8-4-8-8-4 8-4 4-8Z" fill="#ffe08a" opacity="0.9" />
+    </svg>
+  );
+}
+
+function StartOverlay({ onStart }: { onStart: (size: number) => void }) {
+  const [selectedSize, setSelectedSize] = useState(7);
+
+  return (
+    <div className="start-overlay">
+      <div className="start-panel">
+        <GameLogoMark />
+        <p className="start-kicker">Constellation Card Battle</p>
+        <h2>Rise of the Moon</h2>
+        <p className="start-copy">
+          Đặt thẻ pha trăng lên các điểm sao, nối combo để chiếm đường thiên văn và giành bầu trời trước đối thủ.
+        </p>
+
+        <div className="mode-selector" aria-label="Chọn kích thước bàn">
+          {[5, 7, 9].map((size) => (
+            <button
+              key={size}
+              className={selectedSize === size ? "active" : ""}
+              onClick={() => setSelectedSize(size)}
+            >
+              <span>{size}x{size}</span>
+              <small>{size === 5 ? "Nhanh" : size === 7 ? "Chuẩn" : "Chiến thuật"}</small>
+            </button>
+          ))}
+        </div>
+
+        <div className="start-objectives">
+          <span>Ghép cặp cùng pha</span>
+          <span>Cân bằng đối pha</span>
+          <span>Hoàn tất chu kỳ 8 pha</span>
+        </div>
+
+        <button className="start-button" onClick={() => onStart(selectedSize)}>
+          Bắt đầu trận
+        </button>
+      </div>
+    </div>
+  );
+}
+
 function GlobalSvgDefs() {
   return (
     <svg width="0" height="0" style={{ position: "absolute", zIndex: -100, pointerEvents: "none" }}>
@@ -765,6 +1248,43 @@ function GlobalSvgDefs() {
         </filter>
       </defs>
     </svg>
+  );
+}
+
+function ObjectiveRail({
+  selectedCard,
+  game,
+}: {
+  selectedCard: Card | null;
+  game: GameState;
+}) {
+  const filledRatio = game.moveCount / Math.max(1, game.boardSize * game.boardSize);
+  const lead = game.scores.human - game.scores.bot;
+  const nextPhase = selectedCard ? PHASE_LABELS[(selectedCard.phase + 1) % PHASES.length] : "--";
+  const oppositePhase = selectedCard ? PHASE_LABELS[(selectedCard.phase + 4) % PHASES.length] : "--";
+
+  return (
+    <section className="objective-rail" aria-label="Mục tiêu chiến thuật">
+      <div className="objective-card primary">
+        <span>Lượt đặt</span>
+        <strong>{selectedCard ? phaseName(selectedCard.phase) : "Chọn một thẻ"}</strong>
+      </div>
+      <div className="objective-card">
+        <span>Chuỗi kế tiếp</span>
+        <strong>{nextPhase}</strong>
+      </div>
+      <div className="objective-card">
+        <span>Pha đối trọng</span>
+        <strong>{oppositePhase}</strong>
+      </div>
+      <div className="objective-card">
+        <span>Thế trận</span>
+        <strong>{lead === 0 ? "Cân bằng" : lead > 0 ? `Bạn +${lead}` : `Bot +${Math.abs(lead)}`}</strong>
+      </div>
+      <div className="objective-progress" aria-label="Tiến độ bàn cờ">
+        <span style={{ width: `${Math.round(filledRatio * 100)}%` }} />
+      </div>
+    </section>
   );
 }
 
@@ -961,6 +1481,9 @@ function CardButton({
       aria-pressed={selected}
       onMouseMove={handleMouseMove}
       onMouseLeave={handleMouseLeave}
+      onMouseEnter={() => {
+        if (!disabled) sounds.playTwinkle();
+      }}
       style={style}
     >
       <div className="card-inner">
@@ -1218,6 +1741,7 @@ type ActiveComboInfo = {
   points: number;
   player: Player;
   phases: number[];
+  cells: number[];
 };
 
 function ComboSplashOverlay({
@@ -1471,17 +1995,41 @@ function EndGameSettlementOverlay({
 
 function App() {
   const [game, setGame] = useState(() => initialGame(7));
+  const [started, setStarted] = useState(false);
+  const [muted, setMuted] = useState(() => sounds.isMuted());
   const selectedCard = game.humanHand.find((card) => card.id === game.selectedId) ?? null;
   const [activeCombo, setActiveCombo] = useState<ActiveComboInfo | null>(null);
   const [animationPhase, setAnimationPhase] = useState<"idle" | "highlight" | "overlay">("idle");
   const [settlementPhase, setSettlementPhase] = useState<"idle" | "counting-cells" | "counting-edges" | "complete">("idle");
   const [settlementHumanScore, setSettlementHumanScore] = useState(0);
   const [settlementBotScore, setSettlementBotScore] = useState(0);
+  const [combosToAnimate, setCombosToAnimate] = useState<Combo[]>([]);
+  const [currentComboIdx, setCurrentComboIdx] = useState(-1);
 
   const botThinking = game.turn === "bot" && !game.winner && animationPhase === "idle" && settlementPhase === "idle";
 
+  // First interaction listener to initialize and play BGM (bypasses browser autoplay policy)
+  useEffect(() => {
+    const handleFirstInteraction = () => {
+      sounds.init();
+      sounds.playBGM();
+      window.removeEventListener("pointerdown", handleFirstInteraction);
+      window.removeEventListener("keydown", handleFirstInteraction);
+    };
+
+    window.addEventListener("pointerdown", handleFirstInteraction);
+    window.addEventListener("keydown", handleFirstInteraction);
+
+    return () => {
+      window.removeEventListener("pointerdown", handleFirstInteraction);
+      window.removeEventListener("keydown", handleFirstInteraction);
+    };
+  }, []);
+
   const handleReset = (size: number) => {
+    sounds.playStart();
     setGame(initialGame(size));
+    setStarted(true);
     setSettlementPhase("idle");
     setSettlementHumanScore(0);
     setSettlementBotScore(0);
@@ -1496,30 +2044,47 @@ function App() {
       setGame((current) => {
         if (current.turn !== "bot" || current.winner) return current;
         const move = chooseBotMove(current);
-        return move ? applyMove(current, "bot", move.card, move.index) : current;
+        if (move) {
+          sounds.playPop();
+          return applyMove(current, "bot", move.card, move.index);
+        }
+        return current;
       });
     }, 900);
 
     return () => window.clearTimeout(timeout);
   }, [botThinking, game.moveCount]);
 
-  // Monitor for any combo to display overlay in 2 stages
+  // Trigger when a new move with combos is played to initialize the animation queue
   useEffect(() => {
-    if (!game.lastMove || game.lastMove.combos.length === 0) return;
+    if (game.lastMove && game.lastMove.combos.length > 0) {
+      setCombosToAnimate(game.lastMove.combos);
+      setCurrentComboIdx(0);
+    } else {
+      setCombosToAnimate([]);
+      setCurrentComboIdx(-1);
+      setActiveCombo(null);
+      setAnimationPhase("idle");
+    }
+  }, [game.lastMove]);
 
-    // Find the highest scoring combo in the last move
-    const sortedCombos = [...game.lastMove.combos].sort((a, b) => b.points - a.points);
-    const topCombo = sortedCombos[0];
+  // Animate the combo at the current index in the queue sequentially
+  useEffect(() => {
+    if (currentComboIdx < 0 || currentComboIdx >= combosToAnimate.length) return;
 
-    // Map cells to phases to pass to overlay
-    const comboPhases = topCombo.cells.map((idx) => game.board[idx].phase ?? 4);
+    const combo = combosToAnimate[currentComboIdx];
+    const comboPhases = combo.cells.map((idx) => game.board[idx].phase ?? 4);
 
     setActiveCombo({
-      kind: topCombo.kind,
-      points: topCombo.points,
-      player: game.lastMove.player,
+      kind: combo.kind,
+      points: combo.points,
+      player: game.lastMove!.player,
       phases: comboPhases,
+      cells: combo.cells,
     });
+
+    // Play combo sound immediately on highlight (Stage 1)
+    sounds.playCombo(combo.kind, combo.points);
 
     // Stage 1: Highlight
     setAnimationPhase("highlight");
@@ -1529,20 +2094,40 @@ function App() {
       setAnimationPhase("overlay");
     }, 1000);
 
-    // Stage 3: Return to Idle (Extended by 0.5s)
-    const displayTime = topCombo.kind === "full-cycle" ? 3300 : topCombo.kind === "chain" ? 2500 : 2100;
-    const idleTimer = setTimeout(() => {
-      setAnimationPhase("idle");
-      setActiveCombo(null);
+    // Stage 3: Transition to next combo or finish queue
+    const displayTime = combo.kind === "full-cycle" ? 3300 : combo.kind === "chain" ? 2500 : 2100;
+    const nextTimer = setTimeout(() => {
+      if (currentComboIdx + 1 < combosToAnimate.length) {
+        // Move to the next combo in the queue
+        setCurrentComboIdx((prev) => prev + 1);
+      } else {
+        // All combos animated, return to idle
+        setAnimationPhase("idle");
+        setActiveCombo(null);
+        setCurrentComboIdx(-1);
+        setCombosToAnimate([]);
+      }
     }, 1000 + displayTime);
 
     return () => {
       clearTimeout(overlayTimer);
-      clearTimeout(idleTimer);
+      clearTimeout(nextTimer);
     };
-  }, [game.lastMove]);
+  }, [currentComboIdx, combosToAnimate, game.board]);
 
-  // Monitor for game end to run settlement animation
+  // Play fanfare victory / defeat / draw sound when settlement completes
+  useEffect(() => {
+    if (settlementPhase !== "complete" || !game.winner) return;
+    if (game.winner === "human") {
+      sounds.playVictory();
+    } else if (game.winner === "bot") {
+      sounds.playDefeat();
+    } else {
+      sounds.playDraw();
+    }
+  }, [settlementPhase, game.winner]);
+
+  // Monitor for game end to run settlement animation and play tick sounds
   useEffect(() => {
     if (!game.winner || animationPhase !== "idle" || settlementPhase !== "idle") return;
 
@@ -1566,15 +2151,21 @@ function App() {
       let curBot = baseBot;
       const interval = setInterval(() => {
         let done = true;
+        let curTicked = false;
         if (curHuman < baseHuman + humanCellsCount) {
           curHuman++;
           setSettlementHumanScore(curHuman);
+          curTicked = true;
           done = false;
         }
         if (curBot < baseBot + botCellsCount) {
           curBot++;
           setSettlementBotScore(curBot);
+          curTicked = true;
           done = false;
+        }
+        if (curTicked) {
+          sounds.playTick();
         }
         if (done) clearInterval(interval);
       }, 70);
@@ -1588,15 +2179,21 @@ function App() {
       let curBot = baseBot + botCellsCount;
       const interval = setInterval(() => {
         let done = true;
+        let curTicked = false;
         if (curHuman < game.scores.human) {
           curHuman++;
           setSettlementHumanScore(curHuman);
+          curTicked = true;
           done = false;
         }
         if (curBot < game.scores.bot) {
           curBot++;
           setSettlementBotScore(curBot);
+          curTicked = true;
           done = false;
+        }
+        if (curTicked) {
+          sounds.playTick();
         }
         if (done) clearInterval(interval);
       }, 70);
@@ -1656,9 +2253,35 @@ function App() {
     return directions;
   }, [game.edges, game.lastMove, game.boardSize]);
 
+  const handleCloseComboSplash = () => {
+    if (currentComboIdx >= 0 && currentComboIdx + 1 < combosToAnimate.length) {
+      setCurrentComboIdx((prev) => prev + 1);
+    } else {
+      setAnimationPhase("idle");
+      setActiveCombo(null);
+      setCurrentComboIdx(-1);
+      setCombosToAnimate([]);
+    }
+  };
+
   const onCellClick = (index: number) => {
     if (!selectedCard || game.turn !== "human") return;
+    sounds.playPop();
     setGame((current) => applyMove(current, "human", selectedCard, index));
+  };
+
+  const handleSoundToggle = () => {
+    const nextMuted = !muted;
+    sounds.setMuted(nextMuted);
+    setMuted(nextMuted);
+    if (!nextMuted) {
+      sounds.playUI();
+    }
+  };
+
+  const handleSoundTest = () => {
+    sounds.init();
+    sounds.playCombo("full-cycle", 24);
   };
 
   return (
@@ -1666,9 +2289,11 @@ function App() {
       <Starfield />
       <GlobalSvgDefs />
       <FloatingClouds />
+      {!started && <StartOverlay onStart={(size) => handleReset(size)} />}
       
       <section className="topbar" aria-label="Trạng thái trận đấu">
         <div className="title-area">
+          <GameLogoMark compact />
           <p className="eyebrow">Constellation Card Battle</p>
           <h1>Rise of the Moon</h1>
         </div>
@@ -1694,6 +2319,21 @@ function App() {
               <option value={9}>9 x 9</option>
             </select>
           </div>
+          <button
+            className={`sound-button ${!muted ? "on" : "off"}`}
+            onClick={handleSoundToggle}
+            aria-pressed={!muted}
+            aria-label={!muted ? "Tắt âm thanh" : "Bật âm thanh"}
+            title={!muted ? "Tắt âm thanh" : "Bật âm thanh"}
+          >
+            <span className="sound-icon" aria-hidden="true">
+              {!muted ? "🔊" : "🔇"}
+            </span>
+            <span>{!muted ? "Âm bật" : "Âm tắt"}</span>
+          </button>
+          <button className="sound-test-button" onClick={handleSoundTest} title="Phát thử âm thanh">
+            Thử âm
+          </button>
           <button className="reset-button" onClick={() => handleReset(game.boardSize)}>
             Trận Mới
           </button>
@@ -1701,6 +2341,7 @@ function App() {
       </section>
 
       <ComboBanner move={game.lastMove} />
+      <ObjectiveRail selectedCard={selectedCard} game={game} />
 
       <section className="game-layout">
         <aside className="panel">
@@ -1756,12 +2397,17 @@ function App() {
             <div className="brass-corner br" />
 
             <svg className="edge-layer" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+              {/* Draw all lines first */}
               {Object.values(game.edges).map((edge) => {
                 const coords = directedEdges[edge.key];
+                if (!coords) return null;
+                const isActive = animationPhase !== "idle" && activeCombo
+                  ? comboEdges(activeCombo.cells).includes(edge.key)
+                  : edge.active;
                 return (
                   <line
-                    key={edge.key}
-                    className={`edge ${edge.owner ?? "neutral"} ${edge.active ? "active" : ""}`}
+                    key={`line-${edge.key}`}
+                    className={`edge ${edge.owner ?? "neutral"} ${isActive ? "active" : ""}`}
                     x1={coords.x1}
                     y1={coords.y1}
                     x2={coords.x2}
@@ -1769,10 +2415,90 @@ function App() {
                   />
                 );
               })}
+
+              {/* Draw connection indicators (dots / double-circles) on top of lines */}
+              {Object.values(game.edges).map((edge) => {
+                const coords = directedEdges[edge.key];
+                if (!coords) return null;
+                const cellA = game.board[edge.a];
+                const cellB = game.board[edge.b];
+                if (!cellA || !cellB || cellA.phase === null || cellB.phase === null) return null;
+
+                const mx = (coords.x1 + coords.x2) / 2;
+                const my = (coords.y1 + coords.y2) / 2;
+                const isSame = samePhase(cellA.phase, cellB.phase);
+                const isBalanced = balancedPhase(cellA.phase, cellB.phase);
+
+                if (!isSame && !isBalanced) return null;
+
+                // Color based on active / owner
+                let isEdgeActive = edge.active;
+                let edgeOwner = edge.owner;
+                if (animationPhase !== "idle" && activeCombo) {
+                  const currentComboEdges = comboEdges(activeCombo.cells);
+                  isEdgeActive = currentComboEdges.includes(edge.key);
+                  edgeOwner = isEdgeActive ? activeCombo.player : edge.owner;
+                }
+
+                let color = "#5c6984"; // Neutral indicator color
+                if (isEdgeActive) {
+                  color = edgeOwner === "human" ? "#fce59f" : "#bde5db";
+                } else if (edgeOwner) {
+                  color = edgeOwner === "human" ? "rgba(214, 154, 29, 0.7)" : "rgba(67, 160, 176, 0.7)";
+                }
+
+                if (isBalanced) {
+                  // opposite phase (balance): solid filled dot
+                  return (
+                    <circle
+                      key={`ind-${edge.key}`}
+                      cx={mx}
+                      cy={my}
+                      r="1.2"
+                      fill={color}
+                      stroke="#0d1017"
+                      strokeWidth="0.3"
+                    />
+                  );
+                } else {
+                  // same phase: two small outline circles 'oo'
+                  const isHorizontal = Math.abs(coords.y1 - coords.y2) < 0.01;
+                  const r = 0.75;
+                  const offset = 0.9;
+                  const cx1 = isHorizontal ? mx - offset : mx;
+                  const cy1 = isHorizontal ? my : my - offset;
+                  const cx2 = isHorizontal ? mx + offset : mx;
+                  const cy2 = isHorizontal ? my : my + offset;
+
+                  return (
+                    <g key={`ind-${edge.key}`}>
+                      <circle
+                        cx={cx1}
+                        cy={cy1}
+                        r={r}
+                        fill="#0d1017"
+                        stroke={color}
+                        strokeWidth="0.45"
+                      />
+                      <circle
+                        cx={cx2}
+                        cy={cy2}
+                        r={r}
+                        fill="#0d1017"
+                        stroke={color}
+                        strokeWidth="0.45"
+                      />
+                    </g>
+                  );
+                }
+              })}
             </svg>
             <div className="board" style={{ "--board-size": game.boardSize } as React.CSSProperties}>
               {game.board.map((cell) => {
                 const preview = possiblePreview?.has(cell.index);
+                const isComboCell = animationPhase !== "idle" && activeCombo
+                  ? activeCombo.cells.includes(cell.index)
+                  : cell.lastCombo;
 
                 return (
                   <button
@@ -1822,7 +2548,10 @@ function App() {
                 card={card}
                 selected={card.id === game.selectedId}
                 disabled={game.turn !== "human" || Boolean(game.winner) || animationPhase !== "idle" || settlementPhase !== "idle"}
-                onClick={() => setGame((current) => ({ ...current, selectedId: card.id }))}
+                onClick={() => {
+                  sounds.playTwinkle();
+                  setGame((current) => ({ ...current, selectedId: card.id }));
+                }}
               />
             ))}
           </div>
@@ -1840,10 +2569,7 @@ function App() {
         </aside>
       </section>
 
-      <ComboSplashOverlay activeCombo={animationPhase === "overlay" ? activeCombo : null} onClose={() => {
-        setAnimationPhase("idle");
-        setActiveCombo(null);
-      }} />
+      <ComboSplashOverlay activeCombo={animationPhase === "overlay" ? activeCombo : null} onClose={handleCloseComboSplash} />
       {settlementPhase === "complete" && (
         <EndGameSettlementOverlay game={game} onReset={() => handleReset(game.boardSize)} />
       )}
